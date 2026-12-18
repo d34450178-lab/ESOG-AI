@@ -109,9 +109,10 @@ class CaptureService : Service() {
                 .addOnSuccessListener { result ->
                     latestRecognizedText = result.text.take(2000)
                     overlay?.post {
-                        val text = latestRecognizedText
-                        overlay?.text = if (text.isBlank()) "Текст пока не распознан. Наведи нужное задание на экран."
-                        else text
+                        overlay?.text = if (latestRecognizedText.isBlank())
+                            "Задание пока не распознано. Наведи его на экран."
+                        else
+                            "Задание распознано. Нажми кнопку, чтобы скопировать вопрос и варианты."
                     }
                 }
                 .addOnCompleteListener { busy = false; bitmap.recycle() }
@@ -177,19 +178,25 @@ class CaptureService : Service() {
             }
         })
         overlay = TextView(this).apply {
-            text = "Ожидаю текст на экране…"
+            text = "Ожидаю задание на экране… без показа распознанного текста."
             textSize = 14f
             setTextColor(0xFFFFFFFF.toInt())
             setPadding(6, 8, 6, 10)
             maxLines = 9
         }
         val copy = Button(this).apply {
-            text = "Скопировать распознанный текст"
+            text = "Скопировать вопрос и варианты"
             setOnClickListener {
-                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("ESOG AI", latestRecognizedText))
-                text = "Скопировано"
-                postDelayed({ text = "Скопировать распознанный текст" }, 1200)
+                val recognized = latestRecognizedText.trim()
+                if (recognized.isBlank()) {
+                    overlay?.text = "Пока нечего копировать. Подожди распознавания задания."
+                } else {
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("ESOG AI — задание", recognized))
+                    text = "Скопировано"
+                    postDelayed({ text = "Скопировать вопрос и варианты" }, 1200)
+                    overlay?.text = "Вопрос и варианты скопированы. Вставь их в чат."
+                }
             }
         }
         contentPanel = LinearLayout(this).apply {
