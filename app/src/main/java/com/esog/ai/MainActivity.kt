@@ -1,9 +1,12 @@
 package com.esog.ai
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
@@ -13,7 +16,9 @@ import android.widget.TextView
 
 class MainActivity : Activity() {
     private val captureRequest = 4102
+    private val notificationRequest = 4103
     private lateinit var status: TextView
+    private var waitingOverlaySettings = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -22,32 +27,59 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(28, 28, 28, 28)
         }
-        val title = TextView(this).apply { text = "ESOG AI"; textSize = 28f; gravity = Gravity.CENTER }
+        val title = TextView(this).apply {
+            text = "ESOG AI"
+            textSize = 28f
+            gravity = Gravity.CENTER
+        }
         status = TextView(this).apply {
-            text = "Помощник для чтения текста с экрана. Он распознаёт вопрос и варианты, но не выбирает и не нажимает ответы за тебя."
-            textSize = 16f; setPadding(0, 24, 0, 24)
+            text = "Нажми кнопку ниже. Android попросит необходимые разрешения: уведомления, отображение поверх приложений и захват экрана. Подтверждай запросы в системных окнах."
+            textSize = 16f
+            setPadding(0, 24, 0, 24)
         }
-        val overlay = Button(this).apply {
-            text = "Разрешить отображение поверх приложений"
-            setOnClickListener {
-                if (!Settings.canDrawOverlays(this@MainActivity)) {
-                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                } else status.text = "Разрешение уже выдано."
-            }
+        val allowAll = Button(this).apply {
+            text = "Разрешить всё и продолжить"
+            setOnClickListener { requestNeededPermissions() }
         }
-        val start = Button(this).apply {
-            text = "Начать распознавание экрана"
-            setOnClickListener {
-                if (!Settings.canDrawOverlays(this@MainActivity)) {
-                    status.text = "Сначала разреши отображение поверх других приложений."
-                } else {
-                    val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                    startActivityForResult(manager.createScreenCaptureIntent(), captureRequest)
-                }
-            }
-        }
-        layout.addView(title); layout.addView(status); layout.addView(overlay); layout.addView(start)
+        layout.addView(title)
+        layout.addView(status)
+        layout.addView(allowAll)
         setContentView(layout)
+    }
+
+    private fun requestNeededPermissions() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), notificationRequest)
+            return
+        }
+        continuePermissionFlow()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == notificationRequest) continuePermissionFlow()
+    }
+
+    private fun continuePermissionFlow() {
+        if (!Settings.canDrawOverlays(this)) {
+            waitingOverlaySettings = true
+            status.text = "Включи «Разрешить отображение поверх других приложений» для ESOG AI и вернись сюда."
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            return
+        }
+        waitingOverlaySettings = false
+        status.text = "Теперь подтверди захват экрана в системном окне Android."
+        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        startActivityForResult(manager.createScreenCaptureIntent(), captureRequest)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (waitingOverlaySettings && Settings.canDrawOverlays(this)) {
+            waitingOverlaySettings = false
+            continuePermissionFlow()
+        }
     }
 
     @Deprecated("Deprecated in Android API; retained for broad device compatibility")
@@ -60,6 +92,8 @@ class MainActivity : Activity() {
             }
             startForegroundService(service)
             status.text = "Распознавание запущено. Переключись в нужное приложение; остановить можно уведомлением."
+        } else if (requestCode == captureRequest) {
+            status.text = "Захват экрана не разрешён. Нажми кнопку, чтобы попробовать снова."
         }
     }
 }
