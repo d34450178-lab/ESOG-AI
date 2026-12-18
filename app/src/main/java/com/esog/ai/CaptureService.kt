@@ -177,31 +177,32 @@ class CaptureService : Service() {
                 return false
             }
         })
-        overlay = TextView(this).apply {
+        val statusLabel = TextView(this).apply {
             text = "Ожидаю задание на экране… без показа распознанного текста."
             textSize = 14f
             setTextColor(0xFFFFFFFF.toInt())
             setPadding(6, 8, 6, 10)
             maxLines = 9
         }
+        overlay = statusLabel
         val copy = Button(this).apply {
             text = "Скопировать вопрос и варианты"
             setOnClickListener {
                 val recognized = latestRecognizedText.trim()
                 if (recognized.isBlank()) {
-                    overlay?.text = "Пока нечего копировать. Подожди распознавания задания."
+                    statusLabel.text = "Пока нечего копировать. Подожди распознавания задания."
                 } else {
                     val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
                     clipboard.setPrimaryClip(ClipData.newPlainText("ESOG AI — задание", recognized))
                     text = "Скопировано"
                     postDelayed({ text = "Скопировать вопрос и варианты" }, 1200)
-                    overlay?.text = "Вопрос и варианты скопированы. Вставь их в чат."
+                    statusLabel.text = "Вопрос и варианты скопированы. Вставь их в чат."
                 }
             }
         }
         contentPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(overlay)
+            addView(statusLabel)
             addView(copy)
         }
         root.addView(header)
