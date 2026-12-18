@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -31,17 +32,21 @@ class CaptureService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         createChannel()
-        val notification: Notification = if (Build.VERSION.SDK_INT >= 26)
+        val notification = if (Build.VERSION.SDK_INT >= 26)
             Notification.Builder(this, "esog_capture").setContentTitle("ESOG AI работает")
                 .setContentText("Распознавание текста экрана включено").setSmallIcon(android.R.drawable.ic_menu_view).build()
         else Notification.Builder(this).setContentTitle("ESOG AI работает")
             .setSmallIcon(android.R.drawable.ic_menu_view).build()
         startForeground(7, notification)
         val code = intent?.getIntExtra("resultCode", 0) ?: 0
+        @Suppress("DEPRECATION")
         val data = intent?.getParcelableExtra<Intent>("projectionData")
         if (data != null) {
             val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = manager.getMediaProjection(code, data)
+            projection?.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() { stopSelf() }
+            }, null)
             startCapture()
         }
         return START_NOT_STICKY
@@ -75,17 +80,31 @@ class CaptureService : Service() {
     }
 
     private fun recognize(image: Image) {
-        val bitmap = image.toBitmap()
-        image.close()
-        val input = InputImage.fromBitmap(bitmap, 0)
-        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(input)
-            .addOnSuccessListener { result ->
-                overlay?.post {
-                    val text = result.text.take(500)
-                    overlay?.text = if (text.isBlank()) "ESOG AI: текст пока не распознан" else "Распознанный текст:\n$text"
+        try {
+            val plane = image.planes[0]
+            val buffer = plane.buffer
+            val pixelStride = plane.pixelStride
+            val rowStride = plane.rowStride
+            val rowPadding = rowStride - pixelStride * image.width
+            val paddedWidth = image.width + rowPadding / pixelStride
+            val padded = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
+            padded.copyPixelsFromBuffer(buffer)
+            val bitmap = Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
+            padded.recycle()
+            image.close()
+            val input = InputImage.fromBitmap(bitmap, 0)
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(input)
+                .addOnSuccessListener { result ->
+                    overlay?.post {
+                        val text = result.text.take(500)
+                        overlay?.text = if (text.isBlank()) "ESOG AI: текст пока не распознан" else "Распознанный текст:\n$text"
+                    }
                 }
-            }
-            .addOnCompleteListener { busy = false }
+                .addOnCompleteListener { busy = false; bitmap.recycle() }
+        } catch (_: Exception) {
+            image.close()
+            busy = false
+        }
     }
 
     private fun showOverlay() {
