@@ -36,6 +36,9 @@ class CaptureService : Service() {
     private var overlay: TextView? = null
     private var overlayRoot: LinearLayout? = null
     private var overlayParams: WindowManager.LayoutParams? = null
+    private var minimized = false
+    private var contentPanel: LinearLayout? = null
+    private var minimizeButton: Button? = null
     private var busy = false
     private var latestRecognizedText = ""
 
@@ -135,12 +138,18 @@ class CaptureService : Service() {
             setTextColor(0xFFFFFFFF.toInt())
             setPadding(4, 8, 4, 8)
         }
+        minimizeButton = Button(this).apply {
+            text = "−"
+            textSize = 18f
+            setOnClickListener { toggleMinimized() }
+        }
         val close = Button(this).apply {
             text = "×"
             textSize = 18f
             setOnClickListener { stopSelf() }
         }
         header.addView(title, LinearLayout.LayoutParams(0, WindowManager.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(minimizeButton)
         header.addView(close)
         header.setOnTouchListener(object : View.OnTouchListener {
             private var startX = 0
@@ -183,19 +192,31 @@ class CaptureService : Service() {
                 postDelayed({ text = "Скопировать распознанный текст" }, 1200)
             }
         }
+        contentPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(overlay)
+            addView(copy)
+        }
         root.addView(header)
-        root.addView(overlay)
-        root.addView(copy)
+        root.addView(contentPanel)
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                    else WindowManager.LayoutParams.TYPE_PHONE
         overlayParams = WindowManager.LayoutParams(
             (resources.displayMetrics.widthPixels * 0.88).toInt(),
             WindowManager.LayoutParams.WRAP_CONTENT, type,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_SECURE,
             PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = 80 }
         overlayRoot = root
         wm.addView(root, overlayParams)
+    }
+
+    private fun toggleMinimized() {
+        minimized = !minimized
+        contentPanel?.visibility = if (minimized) View.GONE else View.VISIBLE
+        minimizeButton?.text = if (minimized) "+" else "−"
     }
 
     override fun onDestroy() {
