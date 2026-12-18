@@ -107,12 +107,12 @@ class CaptureService : Service() {
             val input = InputImage.fromBitmap(bitmap, 0)
             TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(input)
                 .addOnSuccessListener { result ->
-                    latestRecognizedText = result.text.take(2000)
+                    latestRecognizedText = cleanRecognizedText(result.text).take(1200)
                     overlay?.post {
                         overlay?.text = if (latestRecognizedText.isBlank())
-                            "Задание пока не распознано. Наведи его на экран."
+                            "Ожидаю текст задания…"
                         else
-                            "Задание распознано. Нажми кнопку, чтобы скопировать вопрос и варианты."
+                            "Распознанный текст задания:\n\n$latestRecognizedText"
                     }
                 }
                 .addOnCompleteListener { busy = false; bitmap.recycle() }
@@ -120,6 +120,13 @@ class CaptureService : Service() {
             image.close()
             busy = false
         }
+    }
+
+    private fun cleanRecognizedText(raw: String): String {
+        val ignored = Regex("(?i)^(eduten|app\\.eduten\\.com|patikrinti|\\d{1,2}:\\d{2}|[xk0o]+|)$")
+        return raw.lines().map { it.trim() }
+            .filter { it.isNotBlank() && !ignored.matches(it) }
+            .joinToString("\\n")
     }
 
     private fun showOverlay() {
@@ -178,32 +185,16 @@ class CaptureService : Service() {
             }
         })
         val statusLabel = TextView(this).apply {
-            text = "Ожидаю задание на экране… без показа распознанного текста."
+            text = "Ожидаю задание на экране…"
             textSize = 14f
             setTextColor(0xFFFFFFFF.toInt())
             setPadding(6, 8, 6, 10)
             maxLines = 9
         }
         overlay = statusLabel
-        val copy = Button(this).apply {
-            text = "Скопировать вопрос и варианты"
-            setOnClickListener {
-                val recognized = latestRecognizedText.trim()
-                if (recognized.isBlank()) {
-                    statusLabel.text = "Пока нечего копировать. Подожди распознавания задания."
-                } else {
-                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("ESOG AI — задание", recognized))
-                    text = "Скопировано"
-                    postDelayed({ text = "Скопировать вопрос и варианты" }, 1200)
-                    statusLabel.text = "Вопрос и варианты скопированы. Вставь их в чат."
-                }
-            }
-        }
         contentPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(statusLabel)
-            addView(copy)
         }
         root.addView(header)
         root.addView(contentPanel)
