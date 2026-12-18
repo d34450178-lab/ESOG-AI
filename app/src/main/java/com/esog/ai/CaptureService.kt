@@ -4,6 +4,8 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
@@ -17,7 +19,11 @@ import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.TextView
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -28,7 +34,10 @@ class CaptureService : Service() {
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
     private var overlay: TextView? = null
+    private var overlayRoot: LinearLayout? = null
+    private var overlayParams: WindowManager.LayoutParams? = null
     private var busy = false
+    private var latestRecognizedText = ""
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         createChannel()
@@ -95,9 +104,11 @@ class CaptureService : Service() {
             val input = InputImage.fromBitmap(bitmap, 0)
             TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(input)
                 .addOnSuccessListener { result ->
+                    latestRecognizedText = result.text.take(2000)
                     overlay?.post {
-                        val text = result.text.take(500)
-                        overlay?.text = if (text.isBlank()) "ESOG AI: текст пока не распознан" else "Распознанный текст:\n$text"
+                        val text = latestRecognizedText
+                        overlay?.text = if (text.isBlank()) "Текст пока не распознан. Наведи нужное задание на экран."
+                        else text
                     }
                 }
                 .addOnCompleteListener { busy = false; bitmap.recycle() }
@@ -109,28 +120,90 @@ class CaptureService : Service() {
 
     private fun showOverlay() {
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xEE20202A.toInt())
+            setPadding(12, 8, 12, 10)
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val title = TextView(this).apply {
+            text = "ESOG AI  ·  перетащи, чтобы переместить"
+            textSize = 12f
+            setTextColor(0xFFFFFFFF.toInt())
+            setPadding(4, 8, 4, 8)
+        }
+        val close = Button(this).apply {
+            text = "×"
+            textSize = 18f
+            setOnClickListener { stopSelf() }
+        }
+        header.addView(title, LinearLayout.LayoutParams(0, WindowManager.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(close)
+        header.setOnTouchListener(object : View.OnTouchListener {
+            private var startX = 0
+            private var startY = 0
+            private var touchX = 0f
+            private var touchY = 0f
+            override fun onTouch(view: View, event: MotionEvent): Boolean {
+                val params = overlayParams ?: return false
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        startX = params.x
+                        startY = params.y
+                        touchX = event.rawX
+                        touchY = event.rawY
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        params.x = startX + (event.rawX - touchX).toInt()
+                        params.y = startY + (event.rawY - touchY).toInt()
+                        wm.updateViewLayout(root, params)
+                        return true
+                    }
+                }
+                return false
+            }
+        })
         overlay = TextView(this).apply {
-            text = "ESOG AI: ожидаю текст…"
+            text = "Ожидаю текст на экране…"
             textSize = 14f
             setTextColor(0xFFFFFFFF.toInt())
-            setBackgroundColor(0xDD20202A.toInt())
-            setPadding(18, 12, 18, 12)
+            setPadding(6, 8, 6, 10)
+            maxLines = 9
         }
+        val copy = Button(this).apply {
+            text = "Скопировать распознанный текст"
+            setOnClickListener {
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("ESOG AI", latestRecognizedText))
+                text = "Скопировано"
+                postDelayed({ text = "Скопировать распознанный текст" }, 1200)
+            }
+        }
+        root.addView(header)
+        root.addView(overlay)
+        root.addView(copy)
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                    else WindowManager.LayoutParams.TYPE_PHONE
-        val params = WindowManager.LayoutParams(
-            (resources.displayMetrics.widthPixels * 0.8).toInt(),
+        overlayParams = WindowManager.LayoutParams(
+            (resources.displayMetrics.widthPixels * 0.88).toInt(),
             WindowManager.LayoutParams.WRAP_CONTENT, type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = 80 }
-        wm.addView(overlay, params)
+        overlayRoot = root
+        wm.addView(root, overlayParams)
     }
 
     override fun onDestroy() {
         (getSystemService(WINDOW_SERVICE) as WindowManager).let { wm ->
-            overlay?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+            overlayRoot?.let { try { wm.removeView(it) } catch (_: Exception) {} }
         }
+        overlayRoot = null
+        overlay = null
         display?.release(); reader?.close(); projection?.stop()
         super.onDestroy()
     }
